@@ -6,6 +6,7 @@ mod bisection;
 mod expr;
 mod guide;
 mod icons;
+mod kit;
 mod results;
 mod snapshot;
 mod theme;
@@ -18,14 +19,14 @@ fn main() -> eframe::Result {
         && std::env::var_os("BISECTION_SNAPSHOT_COMPACT").is_some();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("Bisection Studio")
+            .with_title("Zeno")
             .with_inner_size(if snapshot_at_minimum { minimum } else { [1440.0, 900.0] })
             .with_min_inner_size(minimum)
             .with_icon(theme::icon()),
         ..Default::default()
     };
     eframe::run_native(
-        "Bisection Studio",
+        "Zeno",
         options,
         Box::new(|cc| Ok(Box::new(app::BisectionApp::new(cc)))),
     )

@@ -1,6 +1,6 @@
 # System tutorial
 
-**Project name:**
+**Project name:** Zeno
 
 This Windows desktop app uses bisection to approximate roots and find minima or maxima. The plot and iteration table show how the search interval changes.
 
@@ -13,7 +13,7 @@ cargo test --locked
 cargo run --locked
 ```
 
-For a standalone Windows build, run `cargo build --release --locked` and open `target\release\bisection_studio.exe`.
+For a standalone Windows build, run `cargo build --release --locked` and open `target\release\zeno.exe`.
 
 ## Find a root
 

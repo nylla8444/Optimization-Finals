@@ -1,229 +1,214 @@
-//! The "Guide" tab: how the methods work and how to use the app.
+//! The Guide page: how the methods work and how to use the app.
 
-use eframe::egui::{self, Frame, Margin, RichText, Stroke};
+use eframe::egui::{self, Color32, Frame, Margin, Rect, RichText, Sense, pos2, vec2};
 
-use crate::theme::{Palette, bold_family, display_family};
+use crate::kit::{self, Kind, Mark, font};
+use crate::results::width_bars;
+use crate::theme::{Palette, medium};
 
-fn para(ui: &mut egui::Ui, text: &str) {
-    ui.add(egui::Label::new(RichText::new(text).size(16.0)).wrap());
+fn para(ui: &mut egui::Ui, pal: &Palette, text: &str) {
+    ui.add(egui::Label::new(RichText::new(text).size(15.0).color(pal.text)).wrap());
 }
 
-fn step(ui: &mut egui::Ui, pal: &Palette, n: &str, text: &str) {
+/// A numbered step with the number in a small round badge.
+fn step(ui: &mut egui::Ui, pal: &Palette, n: usize, text: &str) {
     ui.horizontal_top(|ui| {
-        ui.label(RichText::new(n).family(bold_family()).color(pal.accent));
-        para(ui, text);
+        ui.spacing_mut().item_spacing.x = 12.0;
+        let (r, _) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::hover());
+        ui.painter().circle_filled(r.center(), 12.0, pal.inset);
+        let g = kit::text(ui, n.to_string(), font(12.0, crate::theme::mono_medium()), pal.text);
+        ui.painter().galley(r.center() - g.size() / 2.0, g, Color32::PLACEHOLDER);
+        ui.add(egui::Label::new(RichText::new(text).size(15.0).color(pal.text)).wrap());
     });
 }
 
 fn rule(ui: &mut egui::Ui, pal: &Palette, name: &str, description: &str) {
-    ui.label(RichText::new(name).family(bold_family()).color(pal.accent));
-    para(ui, description);
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = 4.0;
+        ui.label(RichText::new(name).font(font(14.0, crate::theme::mono_medium())).color(pal.text));
+        ui.add(egui::Label::new(RichText::new(description).size(14.0).color(pal.text2)).wrap());
+    });
 }
 
 fn formula(ui: &mut egui::Ui, pal: &Palette, text: &str) {
-    Frame::new()
-        .fill(pal.accent_soft)
-        .inner_margin(Margin::symmetric(14, 10))
-        .show(ui, |ui| {
-            ui.label(RichText::new(text).monospace().size(14.5));
-        });
+    Frame::new().fill(pal.inset).corner_radius(14).inner_margin(Margin::symmetric(16, 12)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.label(RichText::new(text).monospace().size(14.0).color(pal.text));
+    });
 }
 
 const TOPICS: [(&str, &str); 6] = [
     ("Finding a root", "Bisection for root finding"),
     ("Finding an optimum", "Bisection for optimization"),
     ("Stopping rules", "Stopping rules"),
-    ("Using the app", "How to use the app"),
+    ("Using the app", "How to use Zeno"),
     ("Function syntax", "Writing functions"),
     ("Reading the graph", "Reading the graph"),
 ];
 
-pub fn show(ui: &mut egui::Ui, pal: &Palette, topic: &mut usize) {
+/// Draws the Guide in `body`. Returns true when "Try it" was pressed.
+pub fn show(ui: &mut egui::Ui, pal: &Palette, body: Rect, topic: &mut usize) -> bool {
+    let list = Rect::from_min_size(body.min, vec2(260.0, 24.0 + 20.0 + TOPICS.len() as f32 * 44.0 + 20.0));
+    kit::card(ui, list, pal);
     let mut changed_topic = false;
-    egui::Panel::left("guide_topics")
-        .exact_size(254.0)
-        .resizable(false)
-        .show_separator_line(true)
-        .frame(Frame::new().fill(pal.canvas).inner_margin(Margin::symmetric(20, 24)))
-        .show(ui, |ui| {
-            ui.heading("Guide");
-            ui.add_space(13.0);
-            for (i, (label, _)) in TOPICS.iter().enumerate() {
-                let selected = *topic == i;
-                let text = RichText::new(*label).size(15.0).color(if selected { pal.accent } else { pal.ink });
-                let button = egui::Button::new("").left_text(text)
-                    .selected(selected)
-                    .min_size(egui::vec2(ui.available_width(), 36.0));
-                let response = ui.add(if selected { button.fill(pal.accent_soft) } else { button.frame(false) });
-                if selected {
-                    ui.painter().vline(response.rect.left() + 1.0, response.rect.y_range(), Stroke::new(2.0, pal.accent));
-                }
-                if response.clicked() {
-                    changed_topic = !selected;
-                    *topic = i;
-                }
-            }
+    kit::inside(ui, list.shrink2(vec2(12.0, 16.0)), |ui| {
+        ui.spacing_mut().item_spacing.y = 4.0;
+        ui.add_space(2.0);
+        ui.horizontal(|ui| {
+            ui.add_space(8.0);
+            ui.label(RichText::new("Topics").font(font(12.0, medium())).color(pal.text3));
         });
+        for (i, (label, _)) in TOPICS.iter().enumerate() {
+            let selected = *topic == i;
+            let (r, response) = kit::list_row(ui, pal, 40.0, selected);
+            let color = if selected { pal.text } else { pal.text2 };
+            let g = kit::text(ui, *label, font(14.0, medium()), color);
+            kit::paint_text(ui, &g, r.left() + 12.0, r.center().y);
+            if response.clicked() && !selected {
+                *topic = i;
+                changed_topic = true;
+            }
+        }
+    });
 
-    egui::CentralPanel::default()
-        .frame(Frame::new().fill(pal.card).inner_margin(Margin::symmetric(28, 24)))
-        .show(ui, |ui| {
-            let scroll = egui::ScrollArea::vertical().id_salt("guide_reading").auto_shrink([false, false]);
-            let scroll = if changed_topic { scroll.vertical_scroll_offset(0.0) } else { scroll };
-            scroll.show(ui, |ui| {
-                let width = ui.available_width().min(800.0);
-                ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
-                    Frame::new()
-                        .fill(pal.card)
-                        .inner_margin(Margin::symmetric(32, 16))
-                        .show(ui, |ui| {
-                            ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
-                                ui.set_width((width - 64.0).max(0.0));
-                                ui.spacing_mut().item_spacing.y = 11.0;
-                                ui.label(RichText::new(TOPICS[*topic].1).size(34.0).family(display_family()));
-                                ui.separator();
-                                topic_content(ui, pal, *topic);
-                            });
-                        });
-                });
+    let article = Rect::from_min_max(pos2(list.right() + 16.0, body.top()), body.max);
+    kit::card(ui, article, pal);
+    let mut try_it = false;
+    kit::inside(ui, article.shrink2(vec2(8.0, 8.0)), |ui| {
+        let scroll = egui::ScrollArea::vertical().id_salt("guide_reading").auto_shrink([false, false]);
+        let scroll = if changed_topic { scroll.vertical_scroll_offset(0.0) } else { scroll };
+        scroll.show(ui, |ui| {
+            Frame::new().inner_margin(Margin::symmetric(32, 24)).show(ui, |ui| {
+                ui.set_max_width(720.0);
+                ui.spacing_mut().item_spacing.y = 14.0;
+                kit::heading(ui, TOPICS[*topic].1, 24.0, pal.text);
+                try_it = topic_content(ui, pal, *topic);
             });
         });
+    });
+    try_it
 }
 
-fn topic_content(ui: &mut egui::Ui, pal: &Palette, topic: usize) {
+fn topic_content(ui: &mut egui::Ui, pal: &Palette, topic: usize) -> bool {
+    let mut try_it = false;
     match topic {
         0 => {
-        para(
-            ui,
-            "Goal: find x with f(x) = 0. If f is continuous on [a, b] and f(a) and f(b) have \
-             opposite signs, the Intermediate Value Theorem guarantees at least one root in \
-             between. Bisection keeps halving the interval and always keeps the half where \
-             the sign change is.",
-        );
-        ui.add_space(4.0);
-        step(ui, pal, "Step 1.", "Check that f(a) and f(b) have opposite signs.");
-        step(ui, pal, "Step 2.", "Compute the midpoint c = (a + b)/2 and f(c).");
-        step(
-            ui,
-            pal,
-            "Step 3.",
-            "If f(c) = 0, c is the root. If f(a) and f(c) have opposite signs, the root is in \
-             [a, c], so set b = c. Otherwise it is in [c, b], so set a = c.",
-        );
-        step(ui, pal, "Step 4.", "Repeat until the stopping rule is met. The last midpoint is the answer.");
-        ui.add_space(4.0);
-        para(ui, "Iteration 0 uses the original bracket [a0, b0]. After k halvings,");
-        formula(ui, pal, "width = (b0 - a0) / 2^k     |c_k - root| <= width / 2");
-        para(ui, "With the class rule, stop at the first nonnegative k for which the width is below ε.");
-        formula(ui, pal, "(b0 - a0) / 2^k < ε    <=>    k > log2((b0 - a0) / ε)");
-        para(
-            ui,
-            "Example: [2, 3] with ε = 0.0001 gives log2(10000) = 13.29. The final row is iteration 14.",
-        );
+            para(
+                ui,
+                pal,
+                "Goal: find x with f(x) = 0. If f is continuous on [a, b] and f(a) and f(b) have opposite signs, \
+                 the Intermediate Value Theorem guarantees at least one root in between. Bisection keeps halving \
+                 the interval and always keeps the half where the sign change is.",
+            );
+            step(ui, pal, 1, "Check that f(a) and f(b) have opposite signs.");
+            step(ui, pal, 2, "Compute the midpoint c = (a + b) / 2 and f(c).");
+            step(
+                ui,
+                pal,
+                3,
+                "If f(c) = 0, c is the root. If f(a) and f(c) have opposite signs, the root is in [a, c], so set \
+                 b = c. Otherwise it is in [c, b], so set a = c.",
+            );
+            step(ui, pal, 4, "Repeat until the stopping rule is met. The last midpoint is the answer.");
+            para(ui, pal, "Iteration 0 uses the original bracket [a₀, b₀]. After k halvings,");
+            formula(ui, pal, "width = (b₀ − a₀) / 2ᵏ        |cₖ − root| ≤ width / 2");
+            para(ui, pal, "With the class rule, stop at the first k for which the width is below ε:");
+            formula(ui, pal, "(b₀ − a₀) / 2ᵏ < ε    ⇔    k > log₂((b₀ − a₀) / ε)");
+            ui.label(RichText::new("Width after each halving, for [2, 3] and ε = 0.0001").font(font(13.0, medium())).color(pal.text2));
+            let values: Vec<(usize, f64)> = (0..=14).map(|k| (k, 0.5f64.powi(k as i32))).collect();
+            let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 190.0), Sense::hover());
+            width_bars(ui, pal, r, &values, 1e-4, None, None);
+            Frame::new().fill(pal.mint_soft).corner_radius(16).inner_margin(Margin::same(16)).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(
+                                "Example: x³ − 2x − 5 on [2, 3] with ε = 0.0001 gives log₂(10000) = 13.29, so the final row is iteration 14.",
+                            )
+                            .size(14.0)
+                            .color(pal.mint_text),
+                        )
+                        .wrap(),
+                    );
+                });
+                ui.add_space(6.0);
+                try_it = kit::button(ui, pal, Kind::Primary, None, "Try it", false).clicked();
+            });
         }
         1 => {
-        para(
-            ui,
-            "Goal: find the minimizer x* of a unimodal, differentiable function on [a, b]. At \
-             the minimizer the derivative changes sign from negative to positive, so the \
-             method bisects on the sign of f'(x) instead of the sign of f(x).",
-        );
-        ui.add_space(4.0);
-        step(ui, pal, "Step 1.", "Check that f'(a) < 0 and f'(b) > 0 (f goes down, then up).");
-        step(ui, pal, "Step 2.", "Compute the midpoint x = (a + b)/2 and f'(x).");
-        step(
-            ui,
-            pal,
-            "Step 3.",
-            "If f'(x) = 0, x is the minimizer. If f'(x) > 0, f is increasing at x, so the \
-             minimizer is to the left: set b = x. If f'(x) < 0, it is to the right: set a = x.",
-        );
-        step(ui, pal, "Step 4.", "Repeat until the stopping rule is met.");
-        ui.add_space(4.0);
-        para(
-            ui,
-            "To maximize f, the app minimizes -f: it needs f'(a) > 0 > f'(b) and moves toward \
-             the side where f increases. The interval halves every time, so the same iteration \
-             formula applies when using the full-width rule.",
-        );
-        para(
-            ui,
-            "The derivative is computed automatically and exactly (symbolic differentiation), \
-             and shown in Solver settings, where you can also enter f'(x) manually.",
-        );
+            para(
+                ui,
+                pal,
+                "Goal: find the minimizer x* of a unimodal, differentiable function on [a, b]. At the minimizer \
+                 the derivative changes sign from negative to positive, so the method bisects on the sign of \
+                 f′(x) instead of the sign of f(x).",
+            );
+            step(ui, pal, 1, "Check that f′(a) < 0 and f′(b) > 0 (f goes down, then up).");
+            step(ui, pal, 2, "Compute the midpoint x = (a + b) / 2 and f′(x).");
+            step(
+                ui,
+                pal,
+                3,
+                "If f′(x) = 0, x is the minimizer. If f′(x) > 0, f is increasing at x, so the minimizer is to the \
+                 left: set b = x. If f′(x) < 0, it is to the right: set a = x.",
+            );
+            step(ui, pal, 4, "Repeat until the stopping rule is met.");
+            para(
+                ui,
+                pal,
+                "To maximize f, Zeno minimizes −f: it needs f′(a) > 0 > f′(b) and moves toward the side where f \
+                 increases. The interval halves every time, so the same iteration formula applies with the \
+                 full-width rule.",
+            );
+            para(
+                ui,
+                pal,
+                "The derivative is computed exactly (symbolic differentiation) and shown in Solver settings, where \
+                 you can also enter f′(x) yourself.",
+            );
         }
         2 => {
-        rule(ui, pal, "b - a < ε", "Full interval width. This is the default and matches the class workbook.");
-        rule(
-            ui,
-            pal,
-            "(b - a)/2 < ε",
-            "Error bound. With a valid bracket, the midpoint is within ε of the root or \
-             optimizer.",
-        );
-        rule(
-            ui,
-            pal,
-            "|f(c)| < ε",
-            "Residual. Stops when the function value (or the slope, for optimization) is \
-             close to zero.",
-        );
-        rule(
-            ui,
-            pal,
-            "relative error < ε",
-            "|c_k - c_(k-1)| / |c_k|. Compares two consecutive midpoints, so it starts at \
-             iteration 1.",
-        );
-        para(
-            ui,
-            "The method also stops at the maximum number of midpoint checks, or when the interval \
-             cannot be halved any further in double-precision arithmetic.",
-        );
+            rule(ui, pal, "b − a < ε", "Full interval width. This is the default and matches the class workbook.");
+            rule(ui, pal, "(b − a) / 2 < ε", "Error bound. With a valid bracket, the midpoint is within ε of the root or optimizer.");
+            rule(ui, pal, "|f(c)| < ε", "Residual. Stops when the function value (or the slope, for optimization) is close to zero.");
+            rule(ui, pal, "relative error < ε", "|cₖ − cₖ₋₁| / |cₖ|. Compares two consecutive midpoints, so it starts at iteration 1.");
+            para(
+                ui,
+                pal,
+                "The method also stops at the maximum number of midpoint checks, or when the interval cannot be \
+                 halved any further in double-precision arithmetic.",
+            );
         }
         3 => {
-        step(ui, pal, "1.", "Choose the Root Finding or Optimization tab at the top.");
-        step(
-            ui,
-            pal,
-            "2.",
-            "Type f(x), or switch to Polynomial and enter a_n ... a_0. You can \
-             also load a ready-made example.",
-        );
-        step(
-            ui,
-            pal,
-            "3.",
-            "Enter the interval [a, b]. The panel shows f(a), f(b) (or f'(a), f'(b)) and tells \
-             you whether the interval is valid. If it is not, the app suggests intervals that \
-             work; click one to use it.",
-        );
-        step(ui, pal, "4.", "Set the tolerance ε. Choose a stopping rule and maximum midpoint checks under Solver settings.");
-        step(
-            ui,
-            pal,
-            "5.",
-            "Results update as you type (or press Find root / Find optimum). Read the answer \
-             and number of iterations in Solution. The table below the plot lists each row.",
-        );
-        step(
-            ui,
-            pal,
-            "6.",
-            "Use the iteration slider, the arrow keys or Play to watch the interval shrink \
-             on the graph. Select any table row to update the highlight and explanation.",
-        );
-        step(
-            ui,
-            pal,
-            "7.",
-            "Copy for Excel puts the table on the clipboard; Save CSV writes a file.",
-        );
+            step(ui, pal, 1, "Choose Roots or Optimize in the left rail.");
+            step(ui, pal, 2, "Type f(x), or switch the function field to Polynomial and enter the coefficients. Examples loads a ready-made problem.");
+            step(
+                ui,
+                pal,
+                3,
+                "Enter the interval [a, b]. The endpoint check under the inputs shows f(a) and f(b) (or f′(a) and \
+                 f′(b)) and says whether the interval works. If it does not, Zeno suggests intervals that do.",
+            );
+            step(ui, pal, 4, "Set the tolerance ε. Solver settings holds the stopping rule and the maximum number of midpoint checks.");
+            step(
+                ui,
+                pal,
+                5,
+                "Results update as you type. The mint card shows the answer, the orange card the number of \
+                 iterations, and the table lists every row.",
+            );
+            step(
+                ui,
+                pal,
+                6,
+                "Use Play, the scrubber, the arrow keys or Space to watch the interval shrink. Click a table row or \
+                 a convergence bar to jump to that iteration.",
+            );
+            step(ui, pal, 7, "Copy for Excel puts the table on the clipboard. Save CSV writes a file.");
         }
         4 => {
-        egui::Grid::new("syntax_grid").num_columns(2).spacing([24.0, 6.0]).striped(true).show(
-            ui,
-            |ui| {
+            egui::Grid::new("syntax_grid").num_columns(2).spacing([24.0, 10.0]).show(ui, |ui| {
                 let rows = [
                     ("+  -  *  /  ^", "add, subtract, multiply, divide, power (** also works)"),
                     ("2x^2 - 3x + 1", "implicit multiplication: 2x, 3(x + 1), x(x - 1), 2sin(x)"),
@@ -238,43 +223,46 @@ fn topic_content(ui: &mut egui::Ui, pal: &Palette, topic: usize) {
                     ("1e-6", "scientific notation (useful for the tolerance)"),
                 ];
                 for (syntax, meaning) in rows {
-                    ui.label(RichText::new(syntax).monospace());
-                    ui.label(meaning);
+                    ui.label(RichText::new(syntax).monospace().color(pal.text));
+                    ui.label(RichText::new(meaning).color(pal.text2));
                     ui.end_row();
                 }
-            },
-        );
-        ui.add_space(4.0);
-        para(
-            ui,
-            "Functions need parentheses: write sin(x), not sin x. Operators of the same level \
-             are read left to right, so 1/2x means (1/2)x; write 1/(2x) for the other meaning. \
-             The panel always shows how your input was understood.",
-        );
+            });
+            para(
+                ui,
+                pal,
+                "Functions need parentheses: write sin(x), not sin x. Operators of the same level are read left to \
+                 right, so 1/2x means (1/2)x; write 1/(2x) for the other meaning. In Polynomial mode the label \
+                 shows how your input was understood.",
+            );
         }
         5 => {
-        let legend = [
-            (pal.curve, "Blue curve: f(x)"),
-            (pal.bracket_edge, "Shaded band: the current interval [a, b]"),
-            (pal.midpoint, "Orange point and dotted line: the midpoint of this iteration"),
-            (pal.negative, "Red point: endpoint where f (or f') is negative"),
-            (pal.positive, "Green point: endpoint where f (or f') is positive"),
-            (pal.answer, "Rust-colored diamond: the final approximate root or optimizer"),
-            (pal.derivative, "Purple dashed curve (optional): f'(x)"),
-        ];
-        for (color, text) in legend {
-            ui.horizontal(|ui| {
-                let (rect, _) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::hover());
-                ui.painter().circle_filled(rect.center(), 6.0, color);
-                ui.label(text);
+            let legend = [
+                (Mark::Line, pal.text, "Black curve: f(x)"),
+                (Mark::Band, pal.mint, "Mint band: the current interval [a, b]"),
+                (Mark::Dot, pal.orange, "Orange point, dashed line and dark label: the midpoint of this iteration"),
+                (Mark::Dot, pal.neg, "Rose point: endpoint where f (or f′) is negative"),
+                (Mark::Dot, pal.pos, "Blue point: endpoint where f (or f′) is positive"),
+                (Mark::Diamond, pal.mint, "Mint diamond: the final approximate root or optimizer"),
+                (Mark::Dashed, pal.derivative, "Violet dashed curve (optional): f′(x)"),
+                (Mark::Dashed, pal.text3, "Grey dashed lines: the starting endpoints a₀ and b₀"),
+            ];
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 10.0;
+                for (mark, color, text) in legend {
+                    kit::legend_item(ui, pal, mark, color, text);
+                }
             });
-        }
-        para(
-            ui,
-            "The Convergence view plots the error on a log scale. Bisection's error \
-             bound halves every step, so it falls on a straight line (linear convergence).",
-        );
+            para(
+                ui,
+                pal,
+                "The Convergence view shows the stopping measure for every iteration on a log scale, with the \
+                 tolerance ε as a dashed line. Bisection halves the interval every step, so the bars fall by the \
+                 same amount each time (linear convergence). The mint bar is the first one below ε, where the \
+                 method stops.",
+            );
         }
         _ => unreachable!("all guide topics are listed"),
     }
+    try_it
 }

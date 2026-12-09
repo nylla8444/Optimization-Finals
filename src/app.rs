@@ -1,12 +1,13 @@
-//! Application state, top bar and the input panel.
+//! Application state, the shell (rail and header) and the problem card.
 
-use eframe::egui::{self, Align, Frame, Layout, Margin, RichText, TextStyle, Theme};
+use eframe::egui::{self, Align, Color32, Frame, Id, Layout, Rect, RichText, Theme, pos2, vec2};
 
 use crate::bisection::{self, BisectError, Goal, OptReport, RootReport, Settings, SignChange, StopRule};
 use crate::expr::{self, Expr};
 use crate::guide;
 use crate::icons::Icon;
-use crate::theme::{self, Palette, bold_family, display_family};
+use crate::kit::{self, IconStyle, Kind, Tone, font, minus};
+use crate::theme::{self, Palette, medium, semibold};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Mode {
@@ -33,6 +34,7 @@ pub enum PlotView {
     Convergence,
 }
 
+/// Which part of the left column is shown: both cards, only the plot, or only the table.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ResultsView {
     Docked,
@@ -54,41 +56,42 @@ impl Report {
     }
 }
 
-struct Preset {
-    label: &'static str,
-    expr: &'static str,
-    a: &'static str,
-    b: &'static str,
-    goal: Goal,
+pub struct Preset {
+    pub expr: &'static str,
+    pub a: &'static str,
+    pub b: &'static str,
+    pub goal: Goal,
+    /// Short tag shown next to the example, e.g. "√2".
+    pub note: &'static str,
 }
 
-const fn p(label: &'static str, expr: &'static str, a: &'static str, b: &'static str, goal: Goal) -> Preset {
-    Preset { label, expr, a, b, goal }
+const fn p(expr: &'static str, a: &'static str, b: &'static str, goal: Goal, note: &'static str) -> Preset {
+    Preset { expr, a, b, goal, note }
 }
 
-const ROOT_PRESETS: &[Preset] = &[
-    p("x^3 - 2x - 5 on [2, 3]", "x^3 - 2x - 5", "2", "3", Goal::Minimize),
-    p("x^3 + 4x^2 - 10 on [1, 2]", "x^3 + 4x^2 - 10", "1", "2", Goal::Minimize),
-    p("x^2 - 2 on [1, 2]  (square root of 2)", "x^2 - 2", "1", "2", Goal::Minimize),
-    p("cos(x) - x on [0, 1]", "cos(x) - x", "0", "1", Goal::Minimize),
-    p("e^x - 3x on [0, 1]", "e^x - 3x", "0", "1", Goal::Minimize),
-    p("x - 2^(-x) on [0, 1]", "x - 2^(-x)", "0", "1", Goal::Minimize),
-    p("ln(x) + x - 2 on [1, 2]", "ln(x) + x - 2", "1", "2", Goal::Minimize),
-    p("sin(x) - x/2 on [1.5, 2.5]", "sin(x) - x/2", "1.5", "2.5", Goal::Minimize),
+pub const ROOT_PRESETS: &[Preset] = &[
+    p("x^3 - 2x - 5", "2", "3", Goal::Minimize, ""),
+    p("x^3 + 4x^2 - 10", "1", "2", Goal::Minimize, ""),
+    p("x^2 - 2", "1", "2", Goal::Minimize, "√2"),
+    p("cos(x) - x", "0", "1", Goal::Minimize, ""),
+    p("e^x - 3x", "0", "1", Goal::Minimize, ""),
+    p("x - 2^(-x)", "0", "1", Goal::Minimize, ""),
+    p("ln(x) + x - 2", "1", "2", Goal::Minimize, ""),
+    p("sin(x) - x/2", "1.5", "2.5", Goal::Minimize, ""),
 ];
 
 const OPT_PRESETS: &[Preset] = &[
-    p("min x^4 - 14x^3 + 60x^2 - 70x on [0, 2]", "x^4 - 14x^3 + 60x^2 - 70x", "0", "2", Goal::Minimize),
-    p("min x^2 - 4x + 3 on [0, 5]", "x^2 - 4x + 3", "0", "5", Goal::Minimize),
-    p("min x^2 + 54/x on [1, 6]", "x^2 + 54/x", "1", "6", Goal::Minimize),
-    p("min (x - 1)^2 + e^x on [0, 1]", "(x - 1)^2 + e^x", "0", "1", Goal::Minimize),
-    p("min e^x - 5x on [0, 3]", "e^x - 5x", "0", "3", Goal::Minimize),
-    p("max sin(x) on [0, 3]", "sin(x)", "0", "3", Goal::Maximize),
-    p("max x*e^(-x) on [0, 3]", "x*e^(-x)", "0", "3", Goal::Maximize),
-    p("max -x^3 + 3x + 1 on [0, 2.5]", "-x^3 + 3x + 1", "0", "2.5", Goal::Maximize),
+    p("x^4 - 14x^3 + 60x^2 - 70x", "0", "2", Goal::Minimize, "min"),
+    p("x^2 - 4x + 3", "0", "5", Goal::Minimize, "min"),
+    p("x^2 + 54/x", "1", "6", Goal::Minimize, "min"),
+    p("(x - 1)^2 + e^x", "0", "1", Goal::Minimize, "min"),
+    p("e^x - 5x", "0", "3", Goal::Minimize, "min"),
+    p("sin(x)", "0", "3", Goal::Maximize, "max"),
+    p("x*e^(-x)", "0", "3", Goal::Maximize, "max"),
+    p("-x^3 + 3x + 1", "0", "2.5", Goal::Maximize, "max"),
 ];
 
-/// Everything for one tab (root finding or optimization).
+/// Everything for one workspace (root finding or optimization).
 pub struct Workspace {
     pub mode: Mode,
     pub input_kind: InputKind,
@@ -115,6 +118,8 @@ pub struct Workspace {
     pub tol_val: Result<f64, String>,
     pub outcome: Option<Result<Report, String>>,
     pub suggestions: Vec<(f64, f64)>,
+    /// Which of the a, b and ε fields to mark as wrong.
+    pub field_errors: [bool; 3],
 
     // Visualization state.
     pub selected: usize,
@@ -132,6 +137,8 @@ pub struct Workspace {
     view_key: Option<(String, f64, f64)>,
     pub scroll_to_row: Option<usize>,
     pub toast: Option<(String, f64)>,
+    /// Set by "How brackets work"; the app switches to the Guide.
+    pub open_guide: bool,
 }
 
 impl Workspace {
@@ -163,6 +170,7 @@ impl Workspace {
             tol_val: Err(String::new()),
             outcome: None,
             suggestions: Vec::new(),
+            field_errors: [false; 3],
             selected: 0,
             playing: false,
             play_timer: 0.0,
@@ -178,6 +186,7 @@ impl Workspace {
             view_key: None,
             scroll_to_row: None,
             toast: None,
+            open_guide: false,
         };
         ws.recompute();
         ws
@@ -221,6 +230,7 @@ impl Workspace {
         };
         self.suggestions.clear();
         self.playing = false;
+        self.field_errors = [self.a_val.is_err(), self.b_val.is_err(), self.tol_val.is_err()];
 
         let inputs_ok = self.func.is_ok()
             && self.a_val.is_ok()
@@ -245,6 +255,14 @@ impl Workspace {
                 }
             };
             if let Err(err) = &result {
+                match err {
+                    BisectError::BadInterval | BisectError::NoSignChange { .. } | BisectError::NotBracketed { .. } => {
+                        self.field_errors[0] = true;
+                        self.field_errors[1] = true;
+                    }
+                    BisectError::BadTolerance => self.field_errors[2] = true,
+                    _ => {}
+                }
                 self.suggestions = self.find_suggestions(err, &f, settings.a, settings.b);
             }
             Some(result.map_err(|e| e.to_string()))
@@ -329,6 +347,13 @@ impl Workspace {
         self.custom_derivative = false;
     }
 
+    fn presets(&self) -> &'static [Preset] {
+        match self.mode {
+            Mode::Root => ROOT_PRESETS,
+            Mode::Optimize => OPT_PRESETS,
+        }
+    }
+
     pub fn reset_inputs(&mut self) {
         let fresh = Workspace::new(self.mode);
         *self = fresh;
@@ -341,176 +366,238 @@ impl Workspace {
     }
 
     // -----------------------------------------------------------------------
-    // Input panel
+    // Problem card
     // -----------------------------------------------------------------------
 
-    pub fn input_bar(&mut self, ui: &mut egui::Ui, pal: &Palette) -> bool {
+    /// The input row and the endpoint check. Returns true when the method should run.
+    pub fn problem_ui(&mut self, ui: &mut egui::Ui, pal: &Palette) -> bool {
         let mut changed = false;
         let mut run = false;
         let optimize = self.mode == Mode::Optimize;
-        let width = ui.available_width();
-        let function_width = width * if optimize { 0.34 } else { 0.40 };
-
-        ui.horizontal_top(|ui| {
-            field_group(ui, function_width, |ui| {
-                let label = field_label(ui, "FUNCTION  f(x)", pal);
-                ui.horizontal(|ui| {
-                    let kind = self.input_kind;
-                    egui::ComboBox::from_id_salt("input_kind")
-                        .width(100.0)
-                        .selected_text(if kind == InputKind::Expression { "Expression" } else { "Polynomial" })
-                        .show_ui(ui, |ui| {
-                            ui.selectable_value(&mut self.input_kind, InputKind::Expression, "Expression");
-                            ui.selectable_value(&mut self.input_kind, InputKind::Coefficients, "Polynomial");
-                        });
-                    changed |= self.input_kind != kind;
-                    if self.input_kind == InputKind::Expression {
-                        changed |= edit_field(ui, &mut self.expr_text, "x^3 - 2x - 5")
-                            .labelled_by(label.id)
-                            .on_hover_ui(|ui| { ui.label(RichText::new(&self.expr_text).monospace()); })
-                            .changed();
-                    } else if let Ok(f) = &self.func {
-                        let expression = f.to_string();
-                        ui.add(egui::Label::new(RichText::new(&expression).monospace()).truncate())
-                            .on_hover_text(expression);
-                    }
-                });
-            });
-            field_group(ui, 60.0, |ui| changed |= text_field(ui, "LEFT  a", &mut self.a_text, "2"));
-            field_group(ui, 60.0, |ui| changed |= text_field(ui, "RIGHT  b", &mut self.b_text, "3"));
-            field_group(ui, 104.0, |ui| changed |= text_field(ui, "TOLERANCE  ε", &mut self.tol_text, "0.0001"));
-            if optimize {
-                field_group(ui, 90.0, |ui| {
-                    field_label(ui, "GOAL", pal);
-                    let goal = self.goal;
-                    egui::ComboBox::from_id_salt("goal")
-                        .width(90.0)
-                        .selected_text(if goal == Goal::Minimize { "Minimize" } else { "Maximize" })
-                        .show_ui(ui, |ui| {
-                            ui.selectable_value(&mut self.goal, Goal::Minimize, "Minimize");
-                            ui.selectable_value(&mut self.goal, Goal::Maximize, "Maximize");
-                        });
-                    changed |= self.goal != goal;
-                });
+        let tag = self.mode as u8;
+        let inner = ui.max_rect();
+        let gap = 12.0;
+        let run_label = if optimize { "Find optimum" } else { "Find root" };
+        let solver_w = kit::button_width(ui, "Solver", true, false);
+        // Index 0: full layout (with the Enter keycap); index 1: compact.
+        let actions = [true, false].map(|keycap| solver_w + 8.0 + 40.0 + 8.0 + kit::button_width(ui, run_label, false, keycap));
+        let layout = |compact: bool| {
+            let (ab, tol, goal) = if compact { (76.0, 96.0, 150.0) } else { (96.0, 120.0, 196.0) };
+            let goal = if optimize { goal } else { 0.0 };
+            let fields = if optimize { 5.0 } else { 4.0 };
+            let fixed = 2.0 * ab + tol + goal + actions[compact as usize] + fields * gap;
+            (ab, tol, goal, inner.width() - fixed)
+        };
+        let compact = layout(false).3 < 300.0;
+        let (ab_w, tol_w, goal_w, fn_w) = layout(compact);
+        let row = Rect::from_min_size(inner.min, vec2(inner.width(), kit::FIELD_HEIGHT));
+        let mut x = row.left();
+        let mut next = |w: f32| {
+            let r = Rect::from_min_size(pos2(x, row.top()), vec2(w, row.height()));
+            x += w + gap;
+            r
+        };
+        let fn_rect = next(fn_w.max(160.0));
+        changed |= self.function_field(ui, pal, fn_rect);
+        let [bad_a, bad_b, bad_tol] = self.field_errors;
+        changed |= kit::field(ui, pal, next(ab_w), Id::new(("a", tag)), "Left  a", &mut self.a_text, "2", bad_a);
+        changed |= kit::field(ui, pal, next(ab_w), Id::new(("b", tag)), "Right  b", &mut self.b_text, "3", bad_b);
+        changed |= kit::field(ui, pal, next(tol_w), Id::new(("tol", tag)), "Tolerance  ε", &mut self.tol_text, "0.0001", bad_tol);
+        if optimize {
+            let r = next(goal_w);
+            kit::field_label(ui, pal, r, "Goal");
+            let options: &[&str] = if compact { &["Min", "Max"] } else { &["Minimize", "Maximize"] };
+            let selected = if self.goal == Goal::Minimize { 0 } else { 1 };
+            let seg = Rect::from_min_max(pos2(r.left(), r.bottom() - 40.0), r.max);
+            if let Some(i) = kit::inside(ui, seg, |ui| kit::segmented(ui, pal, Id::new(("goal", tag)), options, selected, 40.0)) {
+                self.goal = if i == 0 { Goal::Minimize } else { Goal::Maximize };
+                changed = true;
             }
-            let size = egui::vec2(ui.available_width(), 52.0);
-            ui.allocate_ui_with_layout(size, Layout::top_down(Align::Min), |ui| {
-                ui.set_max_height(52.0);
-                ui.add_space(16.0);
-                let controls = egui::vec2(ui.available_width(), 34.0);
-                ui.allocate_ui_with_layout(controls, Layout::right_to_left(Align::Center), |ui| {
-                    ui.set_max_height(34.0);
-                    let (pressed, settings_changed) = self.input_actions(ui, pal);
-                    run |= pressed;
-                    changed |= settings_changed;
-                });
+        }
+
+        let actions = Rect::from_min_max(pos2(row.right() - actions[compact as usize], row.bottom() - 40.0), row.max);
+        kit::inside(ui, actions, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                let solver = kit::button(ui, pal, Kind::Secondary, Some(Icon::Sliders), "Solver", false);
+                if let Some(c) = kit::popover(&solver, pal, 380.0, |ui| self.solver_settings(ui, pal)) {
+                    changed |= c;
+                }
+                if kit::icon_button(ui, pal, Icon::Reset, "Reset problem", IconStyle::Outline, 40.0).clicked() {
+                    self.reset_inputs();
+                }
+                run |= kit::button(ui, pal, Kind::Primary, None, run_label, !compact)
+                    .on_hover_text("Run bisection (Enter)")
+                    .clicked();
             });
         });
 
-        if self.input_kind == InputKind::Coefficients {
-            ui.add_space(5.0);
-            changed |= self.coefficient_editor(ui);
-        }
+        let check = Rect::from_min_max(pos2(inner.left(), row.bottom() + 12.0), inner.max);
+        kit::inside(ui, check, |ui| self.endpoint_row(ui, pal));
         self.pending_inputs |= changed;
         run || (self.pending_inputs && self.live)
     }
 
-    fn input_actions(&mut self, ui: &mut egui::Ui, pal: &Palette) -> (bool, bool) {
-        let optimize = self.mode == Mode::Optimize;
-        let label = if optimize { "Find optimum" } else { "Find root" };
-        let mut run = ui.add(egui::Button::new(RichText::new(label).family(bold_family()).color(pal.on_accent))
-            .fill(pal.accent)
-            .min_size(egui::vec2(102.0, 34.0)))
-            .on_hover_text("Run bisection (Enter)").clicked();
-        if Icon::Reset.button(ui, "Reset problem", true).clicked() {
-            self.reset_inputs();
-        }
-        let settings = Icon::Sliders.labeled(ui, "Solver", true).on_hover_text("Solver settings");
+    /// f(x) as an expression, or the polynomial's degree and coefficients, with the kind switch on the right.
+    fn function_field(&mut self, ui: &mut egui::Ui, pal: &Palette, rect: Rect) -> bool {
+        let tag = self.mode as u8;
         let mut changed = false;
-        egui::Popup::menu(&settings)
-            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-            .width(300.0)
-            .show(|ui| changed |= self.solver_settings(ui, pal));
-        let presets = if optimize { OPT_PRESETS } else { ROOT_PRESETS };
-        ui.menu_button("Examples", |ui| {
-            for preset in presets {
-                if ui.button(preset.label).clicked() {
-                    self.apply_preset(preset);
-                    run = true;
+        let polynomial = self.input_kind == InputKind::Coefficients;
+        let label = if polynomial { "Polynomial: degree, then coefficients" } else { "Function" };
+        kit::field_label(ui, pal, rect, label);
+        let label_w = kit::text(ui, label, font(12.0, medium()), pal.text2).size().x;
+        let note = match &self.func {
+            Err(e) if !e.is_empty() => Some((e.clone(), pal.neg_text)),
+            Ok(f) if polynomial => Some((format!("f(x) = {}", minus(&f.to_string())), pal.text3)),
+            _ => None,
+        };
+        if let Some((note, color)) = note {
+            let galley = kit::text_truncated(ui, &note, font(12.0, egui::FontFamily::Monospace), color, rect.width() - label_w - 16.0);
+            ui.painter().galley(pos2(rect.right() - galley.size().x, rect.top()), galley, Color32::PLACEHOLDER);
+        }
+
+        let input = Rect::from_min_max(pos2(rect.left(), rect.bottom() - 40.0), rect.max);
+        let kind_w = 116.0;
+        if polynomial {
+            let coeffs = Rect::from_min_max(input.min, pos2(input.right() - kind_w - 8.0, input.bottom()));
+            changed |= self.coefficient_row(ui, pal, coeffs);
+        } else {
+            let error = self.func.is_err();
+            changed |= kit::input_box(ui, pal, input, Id::new(("expr", tag)), &mut self.expr_text, "x^3 - 2x - 5", Some("f(x) ="), error, kind_w + 10.0)
+                .changed();
+        }
+
+        let pill = if polynomial {
+            Rect::from_min_max(pos2(input.right() - kind_w, input.top()), input.max)
+        } else {
+            Rect::from_min_max(pos2(input.right() - kind_w - 6.0, input.top() + 6.0), pos2(input.right() - 6.0, input.bottom() - 6.0))
+        };
+        let kind_label = if polynomial { "Polynomial" } else { "Expression" };
+        let anchor = kit::inside(ui, pill, |ui| kit::dropdown(ui, pal, kind_label, pill.size()));
+        let picked = kit::popover(&anchor, pal, 240.0, |ui| {
+            let mut picked = None;
+            for (kind, title, help) in [
+                (InputKind::Expression, "Expression", "Type any f(x)"),
+                (InputKind::Coefficients, "Polynomial", "Enter coefficients a_n … a_0"),
+            ] {
+                let (r, response) = kit::list_row(ui, pal, 46.0, self.input_kind == kind);
+                let t = kit::text(ui, title, font(13.0, medium()), pal.text);
+                ui.painter().galley(r.left_top() + vec2(12.0, 7.0), t, Color32::PLACEHOLDER);
+                let h = kit::text(ui, help, font(12.0, egui::FontFamily::Proportional), pal.text2);
+                ui.painter().galley(r.left_top() + vec2(12.0, 25.0), h, Color32::PLACEHOLDER);
+                if response.clicked() {
+                    picked = Some(kind);
                     ui.close();
                 }
             }
+            picked
         });
-        (run, changed)
+        if let Some(Some(kind)) = picked {
+            if kind != self.input_kind {
+                // Going back to an expression keeps the polynomial that was entered.
+                if let (InputKind::Expression, Ok(f)) = (kind, &self.func) {
+                    self.expr_text = f.to_string();
+                }
+                self.input_kind = kind;
+                changed = true;
+            }
+        }
+        changed
     }
 
-    fn coefficient_editor(&mut self, ui: &mut egui::Ui) -> bool {
+    fn coefficient_row(&mut self, ui: &mut egui::Ui, pal: &Palette, rect: Rect) -> bool {
+        let tag = self.mode as u8;
         let mut changed = false;
-        ui.horizontal_top(|ui| {
-            let mut degree = self.coeffs.len() - 1;
-            field_group(ui, 65.0, |ui| {
-                let label = ui.label(RichText::new("DEGREE").small());
-                if ui.add(egui::DragValue::new(&mut degree).range(1..=10)).labelled_by(label.id).changed() {
-                    let mut low: Vec<String> = self.coeffs.iter().rev().cloned().collect();
-                    low.resize(degree + 1, "0".into());
-                    self.coeffs = low.into_iter().rev().collect();
-                    changed = true;
-                }
+        let stepper = Rect::from_min_size(pos2(rect.left(), rect.center().y - 18.0), vec2(114.0, 36.0));
+        let mut degree = self.coeffs.len() - 1;
+        if kit::inside(ui, stepper, |ui| kit::stepper(ui, pal, &mut degree, 1..=10, "degree")) {
+            let mut low: Vec<String> = self.coeffs.iter().rev().cloned().collect();
+            low.resize(degree + 1, "0".into());
+            self.coeffs = low.into_iter().rev().collect();
+            changed = true;
+        }
+        let boxes = Rect::from_min_max(pos2(stepper.right() + 8.0, rect.top()), rect.max);
+        let n = self.coeffs.len() - 1;
+        let count = self.coeffs.len() as f32;
+        let each = ((boxes.width() - 6.0 * (count - 1.0)) / count).max(72.0);
+        kit::inside(ui, boxes, |ui| {
+            egui::ScrollArea::horizontal().id_salt(("coeffs", tag)).auto_shrink([false, true]).show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    for (i, value) in self.coeffs.iter_mut().enumerate() {
+                        let power = n - i;
+                        let name = match power {
+                            0 => "1".to_string(),
+                            1 => "x".to_string(),
+                            p => format!("x{}", kit::superscript(p as i64)),
+                        };
+                        let (r, _) = ui.allocate_exact_size(vec2(each, 40.0), egui::Sense::hover());
+                        let id = Id::new(("coef", tag, power));
+                        changed |= kit::input_box(ui, pal, r, id, value, "0", Some(&name), false, 0.0).changed();
+                    }
+                });
             });
-            let n = self.coeffs.len() - 1;
-            let gap = ui.spacing().item_spacing.x;
-            let width = ((ui.available_width() - 125.0) / self.coeffs.len() as f32 - gap).clamp(52.0, 88.0);
-            for (i, text) in self.coeffs.iter_mut().enumerate() {
-                let name = match n - i {
-                    0 => "Constant".to_string(),
-                    1 => "x".to_string(),
-                    p => format!("x^{p}"),
-                };
-                field_group(ui, width, |ui| changed |= text_field(ui, &name, text, "0"));
-            }
-            if let Ok(f) = &self.func {
-                if ui.button("Use expression").clicked() {
-                    self.expr_text = f.to_string();
-                    self.input_kind = InputKind::Expression;
-                    changed = true;
-                }
-            }
         });
         changed
     }
 
     fn solver_settings(&mut self, ui: &mut egui::Ui, pal: &Palette) -> bool {
         let mut changed = false;
-        ui.heading("Solver settings");
-        let rule_before = self.rule;
-        ui.label("Stopping rule");
-        egui::ComboBox::from_id_salt("rule")
-            .selected_text(rule_label(self.rule, self.mode))
-            .width(275.0)
-            .show_ui(ui, |ui| {
-                for rule in StopRule::ALL {
-                    ui.selectable_value(&mut self.rule, rule, rule_label(rule, self.mode))
-                        .on_hover_text(rule_help(rule, self.mode));
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            kit::heading(ui, "Solver settings", 17.0, pal.text);
+            ui.label(RichText::new("Changes re-run the method while live updates are on.").size(13.0).color(pal.text2));
+        });
+        ui.label(RichText::new("Stopping rule").font(font(12.0, medium())).color(pal.text3));
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 4.0;
+            for rule in StopRule::ALL {
+                let selected = self.rule == rule;
+                let wrap = ui.available_width() - 52.0;
+                let help = ui.painter().layout(rule_help(rule, self.mode).into(), font(12.5, egui::FontFamily::Proportional), pal.text2, wrap);
+                let (r, response) = kit::list_row(ui, pal, 42.0 + help.size().y, selected);
+                let painter = ui.painter();
+                let radio = pos2(r.left() + 21.0, r.top() + 20.0);
+                if selected {
+                    painter.circle_filled(radio, 9.0, pal.primary);
+                    painter.circle_filled(radio, 3.0, pal.on_primary);
+                } else {
+                    painter.circle_stroke(radio, 8.25, egui::Stroke::new(1.5, pal.border_strong));
                 }
-            });
-        changed |= self.rule != rule_before;
-        ui.label(RichText::new(rule_help(self.rule, self.mode)).small().color(pal.muted));
-        ui.horizontal(|ui| {
-            let label = ui.label("Max midpoint checks");
-            changed |= ui.add(egui::DragValue::new(&mut self.max_iter).range(1..=10_000))
-                .labelled_by(label.id).changed();
+                let formula = kit::text(ui, rule_short(rule, self.mode), font(13.0, theme::mono_medium()), pal.text);
+                let fx = r.left() + 42.0;
+                kit::paint_text(ui, &formula, fx, radio.y);
+                let tone = if selected { Tone::Mint } else { Tone::Neutral };
+                kit::paint_chip(ui, pal, tone, rule_tag(rule), false, fx + formula.size().x + 8.0, radio.y);
+                ui.painter().galley(pos2(fx, r.top() + 34.0), help, Color32::PLACEHOLDER);
+                if response.clicked() && !selected {
+                    self.rule = rule;
+                    changed = true;
+                }
+            }
         });
-        ui.horizontal(|ui| {
-            let label = ui.label("Decimal places");
-            ui.spacing_mut().slider_width = 85.0;
-            ui.add(egui::Slider::new(&mut self.decimals, 2..=15)).labelled_by(label.id);
+        ui.separator();
+        kit::setting_row(ui, pal, "Max midpoint checks", |ui| {
+            changed |= kit::stepper(ui, pal, &mut self.max_iter, 1..=10_000, "max midpoint checks");
         });
-        changed |= ui.checkbox(&mut self.live, "Update results while typing").changed();
+        kit::setting_row(ui, pal, "Decimal places", |ui| {
+            ui.label(RichText::new(self.decimals.to_string()).font(font(13.0, theme::mono_medium())).color(pal.text));
+            ui.spacing_mut().slider_width = 120.0;
+            ui.add(egui::Slider::new(&mut self.decimals, 2..=15).show_value(false));
+        });
+        kit::setting_row(ui, pal, "Update results while typing", |ui| {
+            changed |= kit::switch(ui, pal, &mut self.live, "Update results while typing").changed();
+        });
         if self.mode == Mode::Optimize {
             ui.separator();
-            ui.label(RichText::new("Derivative").family(bold_family()));
-            if ui.checkbox(&mut self.custom_derivative, "Enter f'(x) manually").changed() {
-                if self.custom_derivative && self.deriv_text.trim().is_empty() {
+            kit::heading(ui, "Derivative", 15.0, pal.text);
+            let mut manual = self.custom_derivative;
+            kit::setting_row(ui, pal, "Enter f′(x) manually", |ui| {
+                kit::switch(ui, pal, &mut manual, "Enter f′(x) manually");
+            });
+            if manual != self.custom_derivative {
+                self.custom_derivative = manual;
+                if manual && self.deriv_text.trim().is_empty() {
                     if let Some(Ok(d)) = &self.deriv {
                         self.deriv_text = d.to_string();
                     }
@@ -518,134 +605,121 @@ impl Workspace {
                 changed = true;
             }
             if self.custom_derivative {
-                changed |= text_field(ui, "f'(x)", &mut self.deriv_text, "Derivative");
+                let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), egui::Sense::hover());
+                let error = matches!(self.deriv, Some(Err(_)));
+                changed |= kit::input_box(ui, pal, r, Id::new("deriv_text"), &mut self.deriv_text, "Derivative", Some("f′(x) ="), error, 0.0)
+                    .changed();
             }
             match &self.deriv {
                 Some(Ok(d)) => {
-                    ui.label(RichText::new(format!("f'(x) = {d}")).monospace().small().color(pal.derivative));
+                    ui.label(RichText::new(format!("f′(x) = {}", minus(&d.to_string()))).monospace().color(pal.derivative));
                 }
                 Some(Err(msg)) => {
-                    ui.label(RichText::new(msg).small().color(pal.error));
+                    ui.label(RichText::new(msg).size(13.0).color(pal.neg_text));
                 }
-                _ => {}
+                None => {}
             }
         }
         changed
     }
 
-    /// Show f(a), f(b) (or f'(a), f'(b)) so the user can see whether the interval brackets an answer.
-    pub fn endpoint_check_ui(&self, ui: &mut egui::Ui, pal: &Palette) {
-        let (Ok(a), Ok(b)) = (&self.a_val, &self.b_val) else { return };
-        if a >= b {
-            return;
-        }
-        let (g, name): (Box<dyn Fn(f64) -> f64 + '_>, &str) = match self.mode {
-            Mode::Root => {
-                let Ok(f) = &self.func else { return };
-                (Box::new(|x| f.eval(x)), "f")
+    /// f(a), f(b) (or f'(a), f'(b)) and whether the interval brackets an answer.
+    fn endpoint_row(&self, ui: &mut egui::Ui, pal: &Palette) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            ui.set_height(24.0);
+            ui.label(RichText::new("Endpoint check").font(font(12.0, medium())).color(pal.text3));
+            ui.add_space(4.0);
+            let hint = |ui: &mut egui::Ui, text: &str, color: Color32| {
+                ui.label(RichText::new(text).font(font(12.0, medium())).color(color));
+            };
+            let (Ok(a), Ok(b)) = (&self.a_val, &self.b_val) else {
+                return hint(ui, "Enter numbers for a and b", pal.text3);
+            };
+            if a >= b {
+                return hint(ui, "a must be smaller than b", pal.neg_text);
             }
-            Mode::Optimize => {
-                let Some(Ok(d)) = &self.deriv else { return };
-                (Box::new(|x| d.eval(x)), "f'")
+            let (g, name): (Box<dyn Fn(f64) -> f64 + '_>, &str) = match self.mode {
+                Mode::Root => {
+                    let Ok(f) = &self.func else { return hint(ui, "Fix f(x) to check the endpoints", pal.text3) };
+                    (Box::new(|x| f.eval(x)), "f")
+                }
+                Mode::Optimize => {
+                    let Some(Ok(d)) = &self.deriv else { return hint(ui, "Fix f(x) to check the endpoints", pal.text3) };
+                    (Box::new(|x| d.eval(x)), "f′")
+                }
+            };
+            let (ga, gb) = (g(*a), g(*b));
+            if !ga.is_finite() || !gb.is_finite() {
+                return hint(ui, &format!("{name} is undefined at an endpoint"), pal.neg_text);
             }
-        };
-        let (ga, gb) = (g(*a), g(*b));
-        ui.add_space(4.0);
-        ui.separator();
-        ui.label(RichText::new("Endpoint check").family(display_family()).size(19.0));
-        if !ga.is_finite() || !gb.is_finite() {
-            ui.label(RichText::new("One or both endpoint evaluations are undefined.").small().color(pal.error));
-            return;
-        }
-        let color = |v: f64| {
-            if v < 0.0 {
-                pal.negative
-            } else if v > 0.0 {
-                pal.positive
-            } else {
-                pal.muted
+            for (side, v) in [("a", ga), ("b", gb)] {
+                let (tone, word) = sign_tone(v);
+                kit::chip(ui, pal, tone, &format!("{name}({side}) = {}  {word}", minus(&bisection::short(v))), true, true);
             }
-        };
-        ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new(format!("{name}(a) = {}", bisection::short(ga))).monospace().color(color(ga)));
-            ui.label(RichText::new(format!("{name}(b) = {}", bisection::short(gb))).monospace().color(color(gb)));
+            let ok = match self.mode {
+                Mode::Root => (ga < 0.0 && gb > 0.0) || (ga > 0.0 && gb < 0.0) || ga == 0.0 || gb == 0.0,
+                Mode::Optimize => match self.goal {
+                    Goal::Minimize => ga <= 0.0 && gb >= 0.0,
+                    Goal::Maximize => ga >= 0.0 && gb <= 0.0,
+                },
+            };
+            let interval = format!("[{}, {}]", minus(&expr::format_number(*a)), minus(&expr::format_number(*b)));
+            let msg = match (self.mode, ok, self.goal) {
+                (Mode::Root, true, _) => format!("Opposite signs, so a root is guaranteed in {interval}"),
+                (Mode::Root, false, _) => format!("Same sign, so {interval} is not guaranteed to contain a root"),
+                (Mode::Optimize, true, Goal::Minimize) => format!("f′(a) < 0 < f′(b), so a minimizer is in {interval}"),
+                (Mode::Optimize, true, Goal::Maximize) => format!("f′(a) > 0 > f′(b), so a maximizer is in {interval}"),
+                (Mode::Optimize, false, _) => "These slopes do not bracket the optimum".to_string(),
+            };
+            let color = if ok { pal.mint_text } else { pal.neg_text };
+            ui.add_space(2.0);
+            let (r, _) = ui.allocate_exact_size(vec2(16.0, 16.0), egui::Sense::hover());
+            (if ok { Icon::Check } else { Icon::Cross }).paint_scaled(ui.painter(), r.center(), color, 0.85);
+            ui.add(egui::Label::new(RichText::new(msg).font(font(12.0, medium())).color(color)).truncate());
         });
-        let ok = match self.mode {
-            Mode::Root => (ga < 0.0 && gb > 0.0) || (ga > 0.0 && gb < 0.0) || ga == 0.0 || gb == 0.0,
-            Mode::Optimize => match self.goal {
-                Goal::Minimize => ga <= 0.0 && gb >= 0.0,
-                Goal::Maximize => ga >= 0.0 && gb <= 0.0,
-            },
-        };
-        let msg = match (self.mode, ok) {
-            (Mode::Root, true) => "✔ Opposite signs: a root is guaranteed in [a, b]",
-            (Mode::Root, false) => "✖ Same sign: no guaranteed root in [a, b]",
-            (Mode::Optimize, true) if self.goal == Goal::Minimize => "✔ f'(a) < 0 < f'(b): a minimizer is in [a, b]",
-            (Mode::Optimize, true) => "✔ f'(a) > 0 > f'(b): a maximizer is in [a, b]",
-            (Mode::Optimize, false) => "✖ The derivative signs do not bracket the optimum",
-        };
-        ui.label(RichText::new(msg).small().color(if ok { pal.ok } else { pal.error }));
     }
 }
 
-pub fn rule_label(rule: StopRule, mode: Mode) -> &'static str {
+pub fn sign_tone(v: f64) -> (Tone, &'static str) {
+    if v < 0.0 {
+        (Tone::Negative, "negative")
+    } else if v > 0.0 {
+        (Tone::Positive, "positive")
+    } else {
+        (Tone::Neutral, "zero")
+    }
+}
+
+pub fn rule_short(rule: StopRule, mode: Mode) -> &'static str {
     match (rule, mode) {
-        (StopRule::FullWidth, _) => "b - a < ε   (class convention)",
-        (StopRule::HalfWidth, _) => "(b - a)/2 < ε   (error bound)",
+        (StopRule::FullWidth, _) => "b − a < ε",
+        (StopRule::HalfWidth, _) => "(b − a) / 2 < ε",
         (StopRule::Residual, Mode::Root) => "|f(c)| < ε",
-        (StopRule::Residual, Mode::Optimize) => "|f'(x)| < ε",
+        (StopRule::Residual, Mode::Optimize) => "|f′(x)| < ε",
         (StopRule::Relative, _) => "relative error < ε",
+    }
+}
+
+pub fn rule_tag(rule: StopRule) -> &'static str {
+    match rule {
+        StopRule::FullWidth => "Class convention",
+        StopRule::HalfWidth => "Error bound",
+        StopRule::Residual => "Residual",
+        StopRule::Relative => "Relative",
     }
 }
 
 pub fn rule_help(rule: StopRule, mode: Mode) -> &'static str {
     match (rule, mode) {
-        (StopRule::FullWidth, _) => {
-            "Starts at iteration 0 with the original interval. Stop when the full width b - a is below ε."
-        }
+        (StopRule::FullWidth, _) => "Iteration 0 is the original interval. Stops when the full width is below ε.",
         (StopRule::HalfWidth, _) => {
-            "Stops when half the current interval is below ε. The midpoint is then guaranteed to be \
-             within ε of the answer if the interval brackets it."
+            "Stops when half the width is below ε, so the midpoint is within ε of the answer."
         }
-        (StopRule::Residual, Mode::Root) => "Stops when the function value at the midpoint is close to zero.",
+        (StopRule::Residual, Mode::Root) => "Stops when f at the midpoint is close to zero.",
         (StopRule::Residual, Mode::Optimize) => "Stops when the slope at the midpoint is close to zero.",
-        (StopRule::Relative, _) => {
-            "Stops when |c_k - c_(k-1)| / |c_k| < ε (relative approximate error between two \
-             consecutive midpoints). Available from iteration 1."
-        }
+        (StopRule::Relative, _) => "|cₖ − cₖ₋₁| / |cₖ| < ε, comparing two midpoints, so it starts at iteration 1.",
     }
-}
-
-fn field_group(ui: &mut egui::Ui, width: f32, add: impl FnOnce(&mut egui::Ui)) {
-    ui.allocate_ui_with_layout(egui::vec2(width, 0.0), Layout::top_down(Align::Min), |ui| {
-        ui.set_width(width);
-        ui.spacing_mut().item_spacing.y = 4.0;
-        add(ui);
-    });
-}
-
-fn field_label(ui: &mut egui::Ui, label: &str, pal: &Palette) -> egui::Response {
-    ui.label(RichText::new(label).small().color(pal.muted))
-}
-
-fn edit_field(ui: &mut egui::Ui, text: &mut String, hint: &str) -> egui::Response {
-    ui.scope(|ui| {
-        let pal = Palette::get(ui.visuals().dark_mode);
-        ui.visuals_mut().text_edit_bg_color = Some(pal.card);
-        ui.visuals_mut().widgets.inactive.bg_stroke = egui::Stroke::new(1.0, pal.card_border);
-        ui.add(
-            egui::TextEdit::singleline(text)
-                .font(TextStyle::Monospace)
-                .desired_width(f32::INFINITY)
-                .margin(Margin::symmetric(8, 7))
-                .hint_text(hint),
-        )
-    }).inner
-}
-
-fn text_field(ui: &mut egui::Ui, label: &str, text: &mut String, hint: &str) -> bool {
-    let label = field_label(ui, label, &Palette::get(ui.visuals().dark_mode));
-    edit_field(ui, text, hint).labelled_by(label.id).changed()
 }
 
 // ---------------------------------------------------------------------------
@@ -656,7 +730,6 @@ pub struct BisectionApp {
     page: Page,
     root: Workspace,
     opt: Workspace,
-    logo: egui::TextureHandle,
     guide_topic: usize,
     snapshot: Option<crate::snapshot::Snapshot>,
 }
@@ -680,17 +753,10 @@ impl BisectionApp {
         theme::install_fonts(&cc.egui_ctx);
         theme::apply_style(&cc.egui_ctx);
         cc.egui_ctx.set_theme(Theme::Light);
-        let icon = theme::icon();
-        let image = egui::ColorImage::from_rgba_unmultiplied(
-            [icon.width as usize, icon.height as usize],
-            &icon.rgba,
-        );
-        let logo = cc.egui_ctx.load_texture("logo", image, egui::TextureOptions::LINEAR);
         BisectionApp {
             page: Page::Root,
             root: Workspace::new(Mode::Root),
             opt: Workspace::new(Mode::Optimize),
-            logo,
             guide_topic: 0,
             snapshot: crate::snapshot::Snapshot::from_env(),
         }
@@ -701,7 +767,6 @@ impl BisectionApp {
             page: Page::Root,
             root: Workspace::new(Mode::Root),
             opt: Workspace::new(Mode::Optimize),
-            logo: self.logo.clone(),
             guide_topic: 0,
             snapshot: self.snapshot.take(),
         };
@@ -717,6 +782,7 @@ impl BisectionApp {
             4 => {
                 ctx.set_theme(Theme::Dark);
                 self.root.plot_view = PlotView::Convergence;
+                self.root.selected = 4;
             }
             5 => {
                 self.root.a_text = "3".into();
@@ -781,31 +847,123 @@ impl BisectionApp {
         self.snapshot = Some(shot);
     }
 
-    fn top_bar(&mut self, ui: &mut egui::Ui, pal: &Palette) {
-        ui.horizontal(|ui| {
-            ui.image((self.logo.id(), egui::vec2(30.0, 30.0)));
-            ui.label(RichText::new("Bisection Studio").size(23.0).family(display_family()));
-            ui.add_space(26.0);
-            for (page, label, icon) in [
-                (Page::Root, "Root finding", Icon::Root),
-                (Page::Optimize, "Optimization", Icon::Optimum),
-                (Page::Guide, "Guide", Icon::Book),
-            ] {
-                let selected = self.page == page;
-                if theme::tab(ui, pal, label, selected, Some(icon)).clicked() {
-                    self.page = page;
-                }
+    /// Left rail: logo and wordmark, the three pages, and the theme switch at the bottom.
+    fn rail(&mut self, ui: &mut egui::Ui, pal: &Palette, rect: Rect) {
+        let cx = rect.center().x;
+        let tile = Rect::from_center_size(pos2(cx, rect.top() + 42.0), vec2(44.0, 44.0));
+        ui.painter().rect_filled(tile, 14, pal.primary);
+        Icon::Root.paint(ui.painter(), tile.center(), pal.on_primary);
+        let word = kit::text(ui, "Zeno", font(14.0, semibold()), pal.text);
+        ui.painter().galley(pos2(cx - word.size().x / 2.0, tile.bottom() + 6.0), word, Color32::PLACEHOLDER);
+
+        let mut y = tile.bottom() + 52.0;
+        for (page, label, icon) in [
+            (Page::Root, "Roots", Icon::Root),
+            (Page::Optimize, "Optimize", Icon::Optimum),
+            (Page::Guide, "Guide", Icon::Book),
+        ] {
+            let item = Rect::from_min_size(pos2(cx - 36.0, y), vec2(72.0, 66.0));
+            if kit::rail_item(ui, pal, item, icon, label, self.page == page).clicked() {
+                self.page = page;
             }
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let dark = ui.visuals().dark_mode;
-                let (icon, label) = if dark { (Icon::Sun, "Use light theme") } else { (Icon::Moon, "Use dark theme") };
-                if icon.button(ui, label, true).clicked() {
-                    ui.ctx().set_theme(if dark { Theme::Light } else { Theme::Dark });
+            y += 72.0;
+        }
+        let dark = pal.dark;
+        let (icon, label) = if dark { (Icon::Sun, "Light") } else { (Icon::Moon, "Dark") };
+        let item = Rect::from_min_size(pos2(cx - 36.0, rect.bottom() - 24.0 - 66.0), vec2(72.0, 66.0));
+        if kit::rail_item(ui, pal, item, icon, label, false).on_hover_text("Switch theme").clicked() {
+            ui.ctx().set_theme(if dark { Theme::Light } else { Theme::Dark });
+        }
+    }
+
+    fn header(&mut self, ui: &mut egui::Ui, pal: &Palette, rect: Rect) {
+        let (title, subtitle) = match self.page {
+            Page::Root => ("Root finding", format!("Bisection on f(x) = 0: halve [a, b] until {}", rule_short(self.root.rule, Mode::Root))),
+            Page::Optimize => ("Optimization", format!("Bisection on f′(x) = 0: halve [a, b] until {}", rule_short(self.opt.rule, Mode::Optimize))),
+            Page::Guide => ("Guide", "How bisection works, and how to read every part of Zeno".to_string()),
+        };
+        let mut job = egui::text::LayoutJob::single_section(
+            title.into(),
+            egui::TextFormat { font_id: font(30.0, semibold()), color: pal.text, extra_letter_spacing: -0.7, ..Default::default() },
+        );
+        job.halign = Align::LEFT;
+        let galley = ui.painter().layout_job(job);
+        ui.painter().galley(rect.left_top(), galley, Color32::PLACEHOLDER);
+        let sub = kit::text(ui, subtitle, font(13.0, egui::FontFamily::Proportional), pal.text2);
+        ui.painter().galley(pos2(rect.left(), rect.top() + 40.0), sub, Color32::PLACEHOLDER);
+
+        let ws = match self.page {
+            Page::Root => &mut self.root,
+            Page::Optimize => &mut self.opt,
+            Page::Guide => return,
+        };
+        let actions = Rect::from_min_max(pos2(rect.center().x, rect.top() + 4.0), pos2(rect.right(), rect.top() + 44.0));
+        let mut open_guide = false;
+        kit::inside(ui, actions, |ui| {
+            ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                open_guide = kit::button(ui, pal, Kind::Secondary, Some(Icon::Book), "Guide", false).clicked();
+                let examples = kit::button(ui, pal, Kind::Secondary, Some(Icon::List), "Examples", false);
+                let run = kit::popover(&examples, pal, 400.0, |ui| examples_menu(ui, pal, ws));
+                if run == Some(true) {
+                    ws.recompute();
                 }
             });
         });
+        if open_guide {
+            self.open_guide_for(self.page);
+        }
     }
 
+    fn open_guide_for(&mut self, page: Page) {
+        self.guide_topic = if page == Page::Optimize { 1 } else { 0 };
+        self.page = Page::Guide;
+    }
+}
+
+/// The Examples popover. Returns true when an example was chosen.
+fn examples_menu(ui: &mut egui::Ui, pal: &Palette, ws: &mut Workspace) -> bool {
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = 2.0;
+        kit::heading(ui, "Examples", 15.0, pal.text);
+        ui.label(RichText::new("Loads the function and interval, then runs.").size(13.0).color(pal.text2));
+    });
+    let mut chosen = None;
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = 2.0;
+        for preset in ws.presets() {
+            let current = ws.input_kind == InputKind::Expression
+                && ws.expr_text == preset.expr
+                && ws.a_text == preset.a
+                && ws.b_text == preset.b
+                && (ws.mode == Mode::Root || ws.goal == preset.goal);
+            let (r, response) = kit::list_row(ui, pal, 38.0, current);
+            let y = r.center().y;
+            let expr_text = kit::text(ui, minus(preset.expr), font(13.0, egui::FontFamily::Monospace), pal.text);
+            kit::paint_text(ui, &expr_text, r.left() + 12.0, y);
+            let check_x = r.right() - 20.0;
+            if current {
+                Icon::Check.paint_scaled(ui.painter(), pos2(check_x, y), pal.text, 0.85);
+            }
+            let interval = kit::text(ui, format!("[{}, {}]", preset.a, preset.b), font(12.0, egui::FontFamily::Monospace), pal.text2);
+            let ix = check_x - 16.0 - interval.size().x;
+            kit::paint_text(ui, &interval, ix, y);
+            if !preset.note.is_empty() {
+                let tone = if preset.note == "max" { Tone::Orange } else { Tone::Mint };
+                let w = kit::chip_width(ui, preset.note, false);
+                kit::paint_chip(ui, pal, tone, preset.note, false, ix - 10.0 - w, y);
+            }
+            if response.clicked() {
+                chosen = Some(preset);
+                ui.close();
+            }
+        }
+    });
+    if let Some(preset) = chosen {
+        ws.apply_preset(preset);
+        return true;
+    }
+    false
 }
 
 impl eframe::App for BisectionApp {
@@ -815,19 +973,31 @@ impl eframe::App for BisectionApp {
             self.drive_snapshot(&ctx);
         }
         let pal = Palette::get(ui.visuals().dark_mode);
-        egui::Panel::top("top_bar")
-            .frame(
-                Frame::new()
-                    .fill(pal.card)
-                    .inner_margin(Margin::symmetric(20, 7)),
-            )
-            .show(ui, |ui| self.top_bar(ui, &pal));
-        match self.page {
-            Page::Guide => {
-                guide::show(ui, &pal, &mut self.guide_topic);
+        egui::CentralPanel::default().frame(Frame::new().fill(pal.canvas)).show(ui, |ui| {
+            let full = ui.max_rect();
+            let rail = Rect::from_min_size(full.min, vec2(88.0, full.height()));
+            self.rail(ui, &pal, rail);
+            let main = Rect::from_min_max(pos2(rail.right() + 8.0, full.top() + 20.0), pos2(full.right() - 24.0, full.bottom() - 24.0));
+            let header = Rect::from_min_size(main.min, vec2(main.width(), 56.0));
+            let body = Rect::from_min_max(pos2(main.left(), header.bottom() + 16.0), main.max);
+            self.header(ui, &pal, header);
+            match self.page {
+                Page::Guide => {
+                    if guide::show(ui, &pal, body, &mut self.guide_topic) {
+                        self.page = Page::Root;
+                        self.root.apply_preset(&ROOT_PRESETS[0]);
+                        self.root.recompute();
+                    }
+                }
+                Page::Root => self.root.show(ui, &pal, body),
+                Page::Optimize => self.opt.show(ui, &pal, body),
             }
-            Page::Root => self.root.show(ui, &pal),
-            Page::Optimize => self.opt.show(ui, &pal),
-        }
+            for (page, ws) in [(Page::Root, &mut self.root), (Page::Optimize, &mut self.opt)] {
+                if std::mem::take(&mut ws.open_guide) {
+                    self.guide_topic = if page == Page::Optimize { 1 } else { 0 };
+                    self.page = Page::Guide;
+                }
+            }
+        });
     }
 }
